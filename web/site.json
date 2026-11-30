@@ -62,8 +62,8 @@
         "en": "Verify before restoring"
       },
       "body": {
-        "zh": "读取前检查磁盘内容哈希。",
-        "en": "Check disk-content hashes before restoration."
+        "zh": "读取前检查磁盘内容哈希，并核对 manifest 声明的块表与序列长度是否与 blob 一致。",
+        "en": "Check disk-content hashes before restoration and confirm the manifest's declared block table and sequence length match the blobs."
       }
     },
     {
