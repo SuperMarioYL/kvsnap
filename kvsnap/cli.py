@@ -129,16 +129,23 @@ def list_cmd(base_dir):
     table.add_column("layers", justify="right")
     table.add_column("seq_len", justify="right")
     table.add_column("created", style="dim")
+    unreadable: list[tuple[str, str]] = []
     for session_dir in sorted(p for p in root.iterdir() if p.is_dir()):
         try:
             m = load_manifest(session_dir)
-        except Exception:
+        except Exception as exc:
+            # A session whose manifest cannot be read must not vanish from the
+            # operator's inventory of restart paths — surface it as corrupt.
+            unreadable.append((session_dir.name, str(exc)))
+            table.add_row(session_dir.name, "[red]<corrupt>[/]", "-", "-", "-")
             continue
         table.add_row(
             session_dir.name, m.model_id, str(m.arch.num_layers),
             str(m.seq_len), m.created_at,
         )
     console.print(table)
+    for name, reason in unreadable:
+        console.print(f"  [yellow]![/] {name}: {reason}")
 
 
 # --- info --------------------------------------------------------------------

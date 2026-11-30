@@ -4,6 +4,51 @@ All notable changes to KVSnap are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] — 2026-12-01
+
+Fix-led release from the post-ship source review of v0.3.0: four defects where the
+tool's own answer was wrong — a verify gate that passed a checkpoint whose recorded
+geometry contradicted its blobs, a demo checkpoint that no engine at its own
+geometry could accept, a `serve` flag spelling that corrupted engine kwargs, and a
+`list` that hid unreadable sessions.
+
+### fix — verify the declared geometry
+
+- `verify_checkpoint` re-hashed every blob but never compared the manifest's own
+  scalars or shapes, so editing `num_blocks_used`/`seq_len` in `manifest.yaml` kept
+  every hash valid: `kvsnap verify` printed "verified 5 blobs, all hashes match"
+  (exit 0) for a checkpoint declaring 7 blocks and 9999 tokens over a 4-block table,
+  and `kvsnap restore --mock` reported that impossible geometry back.
+- `kvsnap.verify._structure_errors` now enforces the format's invariants before the
+  hash loop: at least one layer and one used block, exactly `num_layers` K and V
+  blobs plus one `block_map`, every K/V blob 4-D with `shape[0] == num_blocks_used`,
+  the block table 1-D `int64` of length `num_blocks_used` with every id inside the
+  recorded pool (`arch.num_blocks`), and `1 <= seq_len <= num_blocks_used * block_size`.
+
+### fix — the mock checkpoint's block table
+
+- `make_mock_snapshot` drew block ids up to `2**30` while recording
+  `arch.num_blocks == num_blocks_used`, so every `kvsnap save --mock` checkpoint
+  referenced blocks that cannot exist in its own pool and was restorable only through
+  `InMemoryBackend`; a real `VLLMBackend.inject` rejected it with "engine pool has 4
+  blocks but the checkpoint references block 859237049". The mock now uses
+  `torch.arange(num_blocks_used)`, the order `extract` reads back.
+
+### fix — `--flag=value` on `kvsnap serve`
+
+- `_engine_kwargs` stripped only the leading `--`, so the vLLM-style
+  `--tensor-parallel-size=2` produced the kwarg key `tensor_parallel_size=2` with
+  value `True`, and `--enable-prefix-caching=false` became a truthy entry instead of
+  `False`. The value is now split on the first `=`, matching the space-separated
+  form; an empty flag name (`--`) fails loudly.
+
+### fix — `kvsnap list` hid unreadable sessions
+
+- `list` swallowed every `load_manifest` error with `except Exception: continue`, so a
+  session whose manifest was missing or corrupt disappeared from the inventory with
+  exit 0. It is now shown as a `<corrupt>` row with the reason printed underneath;
+  healthy sessions list unchanged.
+
 ## [0.3.0] — 2026-10-26
 
 Fix-led release from the post-ship source review of v0.2.0: four defects on the
@@ -123,6 +168,7 @@ save → restore → verify pipeline for GLM-5.3 in 信创 air-gap deployments.
 - `tests/test_verify.py`: clean pass, flipped byte, missing blob, bad magic,
   truncated blob, `verify_blob` helper, CLI exit codes.
 
+[0.4.0]: https://github.com/SuperMarioYL/kvsnap/releases/tag/v0.4.0
 [0.3.0]: https://github.com/SuperMarioYL/kvsnap/releases/tag/v0.3.0
 [0.2.0]: https://github.com/SuperMarioYL/kvsnap/releases/tag/v0.2.0
 [0.1.0]: https://github.com/SuperMarioYL/kvsnap/releases/tag/v0.1.0

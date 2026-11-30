@@ -142,6 +142,7 @@ def _engine_kwargs(extra_args: list[str] | None) -> dict[str, Any]:
     """Convert trailing ``kvsnap serve`` flags into ``LLM(**kwargs)``.
 
     ``--gpu-memory-utilization 0.9`` becomes ``{"gpu_memory_utilization": 0.9}``;
+    the vLLM-style ``--gpu-memory-utilization=0.9`` spelling is the same setting;
     bare flags become ``True``. Unknown flags are passed through untouched so
     vLLM itself rejects them loudly instead of the wrapper silently eating an
     operator's configuration.
@@ -153,14 +154,22 @@ def _engine_kwargs(extra_args: list[str] | None) -> dict[str, Any]:
         arg = args[i]
         if not arg.startswith("--"):
             raise ValueError(f"unexpected trailing argument (expected --flag): {arg!r}")
-        key = arg[2:].replace("-", "_")
-        if i + 1 < len(args) and not args[i + 1].startswith("--"):
+        # vLLM's CLI accepts both `--flag value` and `--flag=value`; the inline
+        # form must be split off the name, or the value ends up welded into the
+        # kwarg name and the setting is silently lost.
+        key, has_value, inline = arg[2:].partition("=")
+        if not key:
+            raise ValueError(f"unexpected trailing argument (expected --flag): {arg!r}")
+        if has_value:
+            raw = inline
+            i += 1
+        elif i + 1 < len(args) and not args[i + 1].startswith("--"):
             raw = args[i + 1]
             i += 2
         else:
             raw = "True"
             i += 1
-        kwargs[key] = _coerce_scalar(raw)
+        kwargs[key.replace("-", "_")] = _coerce_scalar(raw)
     return kwargs
 
 

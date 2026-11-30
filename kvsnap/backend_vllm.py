@@ -65,9 +65,11 @@ def make_mock_snapshot(
     shape = (num_blocks_used, num_kv_heads, block_size, head_dim)
     layer_k = [torch.randn(*shape, dtype=dtype) for _ in range(num_layers)]
     layer_v = [torch.randn(*shape, dtype=dtype) for _ in range(num_layers)]
-    block_map = torch.randint(
-        0, 1 << 30, (num_blocks_used,), dtype=torch.int64
-    )
+    # A fresh prefix owns the pool's first blocks in table order (the order
+    # VLLMBackend.extract reads back). The ids must address the pool recorded
+    # below as ``arch.num_blocks``, or the checkpoint cannot be restored at the
+    # very geometry its own manifest advertises.
+    block_map = torch.arange(num_blocks_used, dtype=torch.int64)
     arch = ArchFingerprint(
         num_layers=num_layers,
         num_kv_heads=num_kv_heads,

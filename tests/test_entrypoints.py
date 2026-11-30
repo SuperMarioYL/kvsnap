@@ -59,6 +59,34 @@ def test_engine_kwargs_string_value_stays_string():
     assert _engine_kwargs(["--dtype", "bfloat16"]) == {"dtype": "bfloat16"}
 
 
+def test_engine_kwargs_equals_form_matches_space_form():
+    """vLLM accepts `--flag=value`; v0.3.0 welded the value into the kwarg name."""
+    assert _engine_kwargs(["--tensor-parallel-size=2"]) == {
+        "tensor_parallel_size": 2
+    }
+    assert _engine_kwargs(["--tensor-parallel-size=2"]) == _engine_kwargs(
+        ["--tensor-parallel-size", "2"]
+    )
+
+
+def test_engine_kwargs_equals_form_boolean_value():
+    assert _engine_kwargs(["--enable-prefix-caching=false"]) == {
+        "enable_prefix_caching": False
+    }
+    assert _engine_kwargs(
+        ["--gpu-memory-utilization=0.9", "--max-num-seqs", "256"]
+    ) == {"gpu_memory_utilization": 0.9, "max_num_seqs": 256}
+
+
+def test_engine_kwargs_empty_flag_name_fails_loudly():
+    for bad in ("--", "--=x"):
+        try:
+            _engine_kwargs([bad])
+            raise AssertionError(f"{bad!r} must fail loudly")
+        except ValueError as exc:
+            assert "--flag" in str(exc)
+
+
 def test_engine_kwargs_empty_is_empty():
     assert _engine_kwargs(None) == {}
     assert _engine_kwargs([]) == {}

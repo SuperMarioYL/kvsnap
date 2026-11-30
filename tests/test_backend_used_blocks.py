@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import torch
 
-from kvsnap.backend_vllm import VLLMBackend
+from kvsnap import storage
+from kvsnap.backend_vllm import VLLMBackend, make_mock_snapshot
 
 NUM_KV_HEADS = 4
 HEAD_DIM = 64
@@ -84,11 +85,13 @@ class FakeEngine:
         num_pool_blocks: int,
         block_table: list[int],
         seed: int = 0,
+        *,
+        head_dim: int = HEAD_DIM,
     ) -> None:
         gen = torch.Generator().manual_seed(seed)
         kv = []
         for _ in range(NUM_LAYERS):
-            shape = (num_pool_blocks, NUM_KV_HEADS, BLOCK_SIZE, HEAD_DIM)
+            shape = (num_pool_blocks, NUM_KV_HEADS, BLOCK_SIZE, head_dim)
             k = torch.randn(*shape, dtype=torch.bfloat16, generator=gen)
             v = torch.randn(*shape, dtype=torch.bfloat16, generator=gen)
             kv.append((k, v))
@@ -181,3 +184,44 @@ def test_inject_rejects_block_ids_beyond_the_pool():
         raise AssertionError("block id 6 cannot exist in a 4-block pool")
     except RuntimeError as exc:
         assert "pool" in str(exc)
+
+
+# --- the mock checkpoint must address the pool it records --------------------
+
+
+def test_mock_block_ids_address_the_recorded_pool():
+    """v0.3.0 drew ids up to 2^30 while recording num_blocks == used blocks."""
+    snap = make_mock_snapshot(num_layers=1, num_blocks_used=4)
+
+    assert int(snap.block_map.min()) >= 0
+    assert int(snap.block_map.max()) < snap.arch.num_blocks
+    assert snap.block_map.tolist() == [0, 1, 2, 3]
+
+
+def test_mock_checkpoint_restores_into_its_own_geometry(tmp_path):
+    """save --mock → inject into an engine at exactly the advertised geometry.
+
+    v0.3.0's checkpoint carried ids up to 2^30 in a pool recorded as 4 blocks, so
+    the demo was restorable only through InMemoryBackend: a real VLLMBackend
+    raised "engine pool has 4 blocks but the checkpoint references block ...".
+    """
+    snap = make_mock_snapshot(
+        num_layers=NUM_LAYERS,
+        num_kv_heads=NUM_KV_HEADS,
+        head_dim=BLOCK_SIZE,  # square geometry: block size == head dim
+        block_size=BLOCK_SIZE,
+        num_blocks_used=4,
+    )
+    loaded = storage.read_checkpoint(storage.write_checkpoint(snap, tmp_path / "mock"))
+
+    target = FakeEngine(
+        num_pool_blocks=loaded.arch.num_blocks,
+        block_table=[0] * loaded.num_blocks_used,
+        seed=3,
+        head_dim=BLOCK_SIZE,
+    )
+    _backend(target).inject(loaded)
+
+    for layer, (k_cache, v_cache) in enumerate(target.kv):
+        assert torch.equal(k_cache[: loaded.num_blocks_used], loaded.layer_k[layer])
+        assert torch.equal(v_cache[: loaded.num_blocks_used], loaded.layer_v[layer])

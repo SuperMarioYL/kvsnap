@@ -89,3 +89,22 @@ def test_cli_save_mock_valid_geometry_still_saves(tmp_path):
     assert result.ok, result.errors
     # 2 layers * 2 (k, v) + block_map
     assert result.checked == 5
+
+
+# --- list must not hide a session it cannot read -------------------------------
+
+
+def test_cli_list_shows_unreadable_session(tmp_path):
+    """An unreadable checkpoint must appear in the inventory, not vanish."""
+    assert _run("save", "--mock", "--layers", "1", "--blocks", "2",
+                "--session", "good", "--dir", str(tmp_path)).exit_code == 0
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "manifest.yaml").write_text("magic: [unclosed\n", encoding="utf-8")
+
+    res = _run("list", "--dir", str(tmp_path))
+
+    assert res.exit_code == 0, res.output
+    assert "good" in res.output
+    assert "broken" in res.output, res.output
+    assert "<corrupt>" in res.output, res.output
